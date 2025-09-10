@@ -1,0 +1,81 @@
+name: nextcloud-g09
+services:
+  db:
+    image: mariadb:11
+    container_name: g09-mariadb
+    restart: unless-stopped
+    command: --transaction-isolation=READ-COMMITTED --binlog-format=ROW --innodb_read_only_compressed=OFF
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      MARIADB_DATABASE: ${DB_NAME}
+      MARIADB_USER: ${DB_USER}
+      MARIADB_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - dbdata:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mariadb-admin ping -u$${MARIADB_USER} -p$${MARIADB_PASSWORD} --host=127.0.0.1 --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [app-net]
+
+  redis:
+    image: redis:alpine
+    container_name: g09-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [app-net]
+
+  app:
+    image: nextcloud:apache
+    container_name: g09-nextcloud
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      MYSQL_HOST: db
+      MYSQL_DATABASE: ${DB_NAME}
+      MYSQL_USER: ${DB_USER}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+      REDIS_HOST: redis
+      NEXTCLOUD_TRUSTED_DOMAINS: ${NEXTCLOUD_TRUSTED_DOMAINS}
+      PHP_MEMORY_LIMIT: 1024M
+      PHP_UPLOAD_LIMIT: 1024M
+    volumes:
+      - nextcloud:/var/www/html
+      - appdata:/var/www/html/data
+    ports:
+      - "${APP_PORT:-8080}:80"
+    networks: [app-net]
+
+  nginx:
+    image: nginx:alpine
+    container_name: g09-nginx
+    depends_on:
+      app:
+        condition: service_started
+    ports:
+      - "${NGINX_PORT:-8081}:80"
+    volumes:
+      - ./infra/nginx.conf:/etc/nginx/nginx.conf:ro
+    networks: [app-net]
+
+volumes:
+  dbdata:
+  redisdata:
+  nextcloud:
+  appdata:
+
+networks:
+  app-net:
+    name: nextcloud-g09-net
